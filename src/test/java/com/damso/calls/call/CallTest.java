@@ -75,4 +75,57 @@ class CallTest {
         assertThat(call.getState()).isEqualTo(CallState.RINGING);
         assertThat(call.getAnsweredAt()).isNull();
     }
+
+    @Test
+    void end는_ANSWERED에서_ENDED로_전이하고_endedAt을_기록한다() {
+        Call call = CallFixture.answered();
+
+        call.end(CallFixture.NOW.plusSeconds(60));
+
+        assertThat(call.getState()).isEqualTo(CallState.ENDED);
+        assertThat(call.getEndedAt()).isEqualTo(CallFixture.NOW.plusSeconds(60));
+    }
+
+    @Test
+    void end는_RINGING에서도_허용된다() {
+        Call call = CallFixture.ringing();
+
+        call.end(CallFixture.NOW.plusSeconds(30));
+
+        assertThat(call.getState()).isEqualTo(CallState.ENDED);
+        assertThat(call.getEndedAt()).isEqualTo(CallFixture.NOW.plusSeconds(30));
+        assertThat(call.getAnsweredAt()).isNull();
+    }
+
+    @Test
+    void 이미_ENDED인_콜에_end하면_예외가_발생하고_상태는_그대로다() {
+        Call call = CallFixture.ended();
+
+        assertThatThrownBy(() -> call.end(CallFixture.NOW.plusSeconds(90)))
+                .isInstanceOf(InvalidCallStateException.class)
+                .hasMessageContaining("ENDED");
+        assertThat(call.getState()).isEqualTo(CallState.ENDED);
+        assertThat(call.getEndedAt()).isEqualTo(CallFixture.NOW.plusSeconds(60));
+    }
+
+    @Test
+    void 이미_ENDED인_콜에_answer하면_예외가_발생하고_상태는_그대로다() {
+        Call call = CallFixture.ended();
+
+        assertThatThrownBy(() -> call.answer(CallFixture.NOW.plusSeconds(90)))
+                .isInstanceOf(InvalidCallStateException.class)
+                .hasMessageContaining("ENDED");
+        assertThat(call.getState()).isEqualTo(CallState.ENDED);
+        assertThat(call.getAnsweredAt()).isEqualTo(CallFixture.NOW.plusSeconds(3));
+    }
+
+    @Test
+    void end의_now가_null이면_예외가_발생하고_상태는_그대로다() {
+        Call call = CallFixture.answered();
+
+        assertThatThrownBy(() -> call.end(null))
+                .isInstanceOf(NullPointerException.class);
+        assertThat(call.getState()).isEqualTo(CallState.ANSWERED);
+        assertThat(call.getEndedAt()).isNull();
+    }
 }

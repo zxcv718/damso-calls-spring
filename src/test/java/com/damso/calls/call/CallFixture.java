@@ -15,4 +15,10 @@ public class CallFixture {
         call.answer(NOW.plusSeconds(3));
         return call;
     }
+
+    public static Call ended() {
+        Call call = answered();
+        call.end(NOW.plusSeconds(60));
+        return call;
+    }
 }

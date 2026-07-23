@@ -83,6 +83,16 @@ public class Call {
         this.answeredAt = now;
     }
 
+    /** RINGING·ANSWERED 상태에서만 허용 (RINGING에서의 end = 부재중 종료) */
+    public void end(Instant now) {
+        Objects.requireNonNull(now, "now");
+        if (state != CallState.RINGING && state != CallState.ANSWERED) {
+            throw new InvalidCallStateException("cannot end call in state " + state);
+        }
+        this.state = CallState.ENDED;
+        this.endedAt = now;
+    }
+
     public UUID getId() {
         return id;
     }
