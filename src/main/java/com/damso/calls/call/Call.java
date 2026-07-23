@@ -1,5 +1,6 @@
 package com.damso.calls.call;
 
+import com.damso.calls.common.InvalidCallStateException;
 import com.damso.calls.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -70,6 +71,16 @@ public class Call {
     public static Call ring(String callerIdentity, String calleeIdentity, User callerUser, User calleeUser,
                             String roomName, Instant now) {
         return new Call(callerIdentity, calleeIdentity, callerUser, calleeUser, roomName, now);
+    }
+
+    /** RINGING 상태에서만 허용 */
+    public void answer(Instant now) {
+        Objects.requireNonNull(now, "now");
+        if (state != CallState.RINGING) {
+            throw new InvalidCallStateException("cannot answer call in state " + state);
+        }
+        this.state = CallState.ANSWERED;
+        this.answeredAt = now;
     }
 
     public UUID getId() {
