@@ -1,0 +1,23 @@
+# 원본 ops-api의 docker-compose.dev.yml db 서비스 대응
+# (원본 이미지 pgvector/pgvector:pg16 — 포팅 범위에 임베딩이 없어 postgres:16으로 PG 메이저 버전만 미러링)
+services:
+  db:
+    image: postgres:16
+    environment:
+      - TZ=Asia/Seoul
+      - POSTGRES_DB=damso_calls
+      - POSTGRES_USER=damso
+      - POSTGRES_PASSWORD=damso
+    ports:
+      - '5432:5432'
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    command: ['postgres', '-c', 'timezone=Asia/Seoul']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U damso -d damso_calls']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db_data:

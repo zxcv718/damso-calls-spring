@@ -1,0 +1,18 @@
+### IntelliJ HTTP Client — 저녁 리뷰 루틴 수동 호출용
+### 구현 진행에 맞춰 채워 나간다 (스펙 §4 API 3개)
+
+### POST /calls/invite — 통화 초대 (룸 확보 → 30초 중복 게이트 → 콜 생성 → 푸시 분기)
+POST http://localhost:8080/calls/invite
+Content-Type: application/json
+
+{
+  "callerIdentity": "guardian-1",
+  "calleeIdentity": "ward-1",
+  "roomName": "room-1"
+}
+
+### POST /calls/{id}/answer — RINGING → ANSWERED 전이
+# POST http://localhost:8080/calls/{callId}/answer
+
+### POST /calls/{id}/end — → ENDED 전이 + 분석 비동기 트리거
+# POST http://localhost:8080/calls/{callId}/end
