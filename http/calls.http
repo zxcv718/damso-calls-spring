@@ -1,18 +1,40 @@
 ### IntelliJ HTTP Client — 저녁 리뷰 루틴 수동 호출용
-### 구현 진행에 맞춰 채워 나간다 (스펙 §4 API 3개)
+### 원본과 동일 계약: answer/end는 path 파라미터가 아니라 body로 callId를 받는다
 
-### POST /calls/invite — 통화 초대 (룸 확보 → 30초 중복 게이트 → 콜 생성 → 푸시 분기)
-POST http://localhost:8080/calls/invite
+### POST /v1/calls/invite — 통화 초대 (룸 확보 → 30초 중복 게이트 → 콜 생성 → 푸시 분기)
+### 같은 body로 30초 내 재호출하면 deduped=true + 같은 callId (시나리오 1행)
+POST http://localhost:8080/v1/calls/invite
 Content-Type: application/json
 
 {
   "callerIdentity": "guardian-1",
+  "callerName": "김보호",
   "calleeIdentity": "ward-1",
   "roomName": "room-1"
 }
 
-### POST /calls/{id}/answer — RINGING → ANSWERED 전이
-# POST http://localhost:8080/calls/{callId}/answer
+### POST /v1/calls/answer — RINGING → ANSWERED 전이 (응답은 snake_case)
+### 같은 callId로 재호출하면 409 INVALID_CALL_STATE
+POST http://localhost:8080/v1/calls/answer
+Content-Type: application/json
 
-### POST /calls/{id}/end — → ENDED 전이 + 분석 비동기 트리거
-# POST http://localhost:8080/calls/{callId}/end
+{
+  "callId": "<invite 응답의 callId>"
+}
+
+### POST /v1/calls/end — → ENDED 전이 + 분석 비동기 트리거
+POST http://localhost:8080/v1/calls/end
+Content-Type: application/json
+
+{
+  "callId": "<invite 응답의 callId>"
+}
+
+### POST /v1/rtc/token — 어드미션 게이트 (answered 통화 중이면 409, 용량 초과면 503)
+POST http://localhost:8080/v1/rtc/token
+Content-Type: application/json
+
+{
+  "identity": "ward-1",
+  "roomName": "room-1"
+}
