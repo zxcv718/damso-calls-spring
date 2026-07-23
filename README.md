@@ -13,8 +13,9 @@ NestJS로 작성된 [ops-api](https://github.com/Namanmoo-Damso/ops-api)의 통�
   - `POST /v1/calls/answer` — 통화 응답
   - `POST /v1/calls/end` — 통화 종료 + 분석 비동기 트리거
   - `POST /v1/rtc/token` — 통화 참가 어드미션 게이트 (409/503) — 원본 rtc 토큰 발급에서 LiveKit·인증을 제외한 검사 로직만
-- 엔티티 4개 — `Call`, `Room`, `Device`, `User`
+- 엔티티 4개 — `Call`, `Room`, `Device`, `User` (+ 결산 산출물 `DailyCallReport`)
 - 영속성 병행 구조 — 도메인 상태 변경은 JPA(엔티티 도메인 메서드), 조회는 MyBatis SQL 명시형(`CallHistoryMapper`)
+- **일별 통화 결산 배치** (Spring Batch, `batch/`) — 전일 통화를 수신자별 집계, 같은 날짜 재실행 멱등. 트리거는 `@Scheduled` + **ShedLock 분산 락** — 원본 크론 스케줄러의 Redis `SET NX EX` 분산 락 대응 (아래 결산 배치 절 참고)
 - 원본에는 있지만 이 포팅에서는 **포트-어댑터로 절단**한 것
   - 푸시 발송(APNs/VoIP) → 실제 발송 대신 로깅 구현으로 대체
   - AI 통화 분석(`AiService`) → 포팅 범위 밖, 로깅 구현으로 대체
@@ -94,6 +95,27 @@ sequenceDiagram
 | 어드미션 게이트 (409/503) | 조회-후-판정 레이스로 순간적으로 용량 초과 허용 가능 | 원본 동일 |
 | room 생성 · user upsert | PK/unique 충돌로 한쪽 요청이 실패(500) — 조용히 어긋나는 게 아니라 소리 나게 실패하고, 재시도 시 수렴한다 | 원본은 Prisma 원자 upsert(`INSERT ... ON CONFLICT`)라 안전. native upsert 포팅은 개선 후보 |
 
+### 일별 결산 배치와 분산 락
+
+매일 01:00(UTC) 스케줄러가 전일 통화를 수신자별로 집계해 `daily_call_reports`에 기록한다.
+
+```
+dailyCallReportJob = deleteReportStep (해당 날짜 기존 리포트 삭제, tasklet)
+                   → aggregateReportStep (MyBatis GROUP BY 집계 → DailyCallReport 저장, chunk)
+```
+
+- **집계 규칙**: `ENDED` 콜만 대상 (UTC 날짜 경계, 생성 시각 기준 `[00:00, 다음날 00:00)`). completed = `answered_at` 있음, missed = 없음 — 부재중은 통화 시간 합산에서 제외한다(0초 통화로 세지 않음). 진행 중(`RINGING`/`ANSWERED`) 콜은 결산에서 제외.
+- **멱등 재실행**: JobParameters는 `reportDate` + 실행시각(`runAt`) 둘 다 식별 파라미터 — 매 실행이 새 JobInstance가 되고(완료된 인스턴스 재기동은 Spring Batch가 런치 시점에 거부), 같은 날짜의 멱등은 삭제-후-삽입 Step이 보장한다. `(report_date, callee_identity)` 유니크 제약이 이중 안전망.
+- **복구 창**: 삭제 Step과 집계 Step은 별도 트랜잭션이라 그 사이에 크래시가 나면 해당 날짜 리포트가 잠시 빈다 — 실패는 잡 메타데이터에 FAILED로 소리 나게 남고, 같은 날짜 재실행이 복구한다. 01:00 기동 자체가 실패한 경우도 스케줄러 스레드의 ERROR 로그로 드러난다 — 운영에선 이 로그와 잡 메타데이터가 "그날 결산 부재"의 관측 지점이다.
+- **분산 락 대응** — 원본 크론 스케줄러의 Redis 락(직접 구현)을 ShedLock(JDBC)으로 옮겼다:
+
+| 원본 (Redis `SET key pid NX EX ttl`) | 포팅 (ShedLock + `shedlock` 테이블) |
+|---|---|
+| `NX` — 키 없을 때만 set | 락 테이블 insert-if-absent |
+| `EX ttl` — 만료로 죽은 락 해소 | `lockAtMostFor = "30m"` |
+| 시간 버킷 락 키 (`scheduler:reminder:{hour}`) | 락 이름 + `lockAtLeastFor`(시계 오차 이중 실행 방지) |
+| **fail-open** — Redis 장애 시 락 없이 진행 | **fail-closed** — 락 저장소 장애 시 실행 안 됨 (의도적 개선: 결산은 중복 실행보다 미실행이 안전) |
+
 ## 4. 포팅하며 개선한 점
 
 1. **전이 규칙의 도메인 메서드화** — 위 3절에서 설명한 대로, 원본은 리포지토리 레이어에서 상태를 무조건 덮어쓰는 방식이라 잘못된 전이를 막을 지점이 없었다. 포팅에서는 `Call.answer()`/`Call.end()`가 현재 상태를 검사하고 위반 시 `InvalidCallStateException`을 던지도록 만들어, 상태 불변식이 엔티티 밖으로 새지 않게 했다.
@@ -153,3 +175,19 @@ curl -X POST http://localhost:8080/v1/rtc/token \
 ```
 
 응답 형식은 원본을 그대로 따른다: invite는 camelCase(`callId`, `deduped`, `push` 통계), answer/end는 snake_case(`room_name`, `answered_at` 등) — 원본 자체가 두 표기를 혼용하며, 동작 동등성 대조를 위해 혼용까지 재현했다.
+
+**동작 동등성 대조 (side-by-side)**
+
+원본과 포팅에 동일한 curl 시퀀스를 쏘고 정규화된 응답을 diff하는 스크립트가 있다. 의도적 개선(예: answer 재호출 409)은 EXPECTED-DIFF로 분류해 비의도 이탈만 실패로 잡는다.
+
+```bash
+# 원본 ops-api를 별도 포트로 기동한 뒤 (원본 API의 기본 포트는 8080이라 포팅과 충돌 — PORT 환경변수로 변경)
+ORIGINAL_BASE_URL=http://localhost:3001 ./scripts/side-by-side.sh
+```
+
+## 7. 확장 로드맵
+
+- GitHub Actions CI (build + test)
+- room 생성·user upsert의 원자 upsert 포팅 (`INSERT ... ON CONFLICT` + H2 PostgreSQL 모드) — "알려진 동시성 한계" 3행 해소
+- 통화 분석 트리거의 `AFTER_COMMIT` 전환 (`@TransactionalEventListener`) — 실물 분석기 도입 전제
+- care-alerts 모듈 포팅
