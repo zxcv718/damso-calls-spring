@@ -31,6 +31,13 @@ public class User {
         this.displayName = displayName;
     }
 
+    /** null이면 기존 이름 유지 (원본 upsert의 `displayName ?? undefined` 대응) */
+    public void updateDisplayName(String displayName) {
+        if (displayName != null) {
+            this.displayName = displayName;
+        }
+    }
+
     public UUID getId() {
         return id;
     }
