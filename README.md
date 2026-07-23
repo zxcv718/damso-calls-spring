@@ -22,6 +22,82 @@ NestJS로 작성된 [ops-api](https://github.com/Namanmoo-Damso/ops-api)의 통�
 
 전체 기능을 그대로 옮기는 것이 목적이 아니라, 통화 상태 관리라는 핵심 도메인 로직에 집중하기 위해 주변 인프라(푸시 게이트웨이, AI 분석 파이프라인)는 인터페이스만 유지하고 내부 구현을 단순화했다.
 
+### 아키텍처
+
+계층은 원본 NestJS(Controller → Service → Repository)와 1:1 대응하되, 상태 전이 규칙만 엔티티 도메인 메서드로 내렸고(3절), 외부 의존은 포트-어댑터로 절단했다.
+
+```mermaid
+flowchart LR
+    CLIENT["클라이언트 (iOS / curl)"]
+
+    subgraph API["API 계층"]
+        CC["CallController<br/>POST /v1/calls/*"]
+        RC["RtcTokenController<br/>POST /v1/rtc/token"]
+        GEH["GlobalExceptionHandler<br/>409 · 404 · 400 · 503"]
+    end
+
+    subgraph SVC["서비스 계층"]
+        CS["CallService<br/>30초 중복 게이트 · 푸시 분기"]
+        RS["RtcTokenService<br/>어드미션 게이트 (1인 1통화 · 용량)"]
+    end
+
+    subgraph DOM["도메인 · 영속성"]
+        CALL["Call 엔티티<br/>answer() / end() 전이 가드"]
+        JPA["Spring Data JPA<br/>상태 변경 · 게이트 쿼리"]
+        MB["MyBatis<br/>이력 · 결산 집계 (SQL 명시형)"]
+    end
+
+    subgraph PORT["포트-어댑터 (절단면)"]
+        PS["PushSender<br/>→ LoggingPushSender (원본: APNs)"]
+        CA["CallAnalyzer @Async<br/>→ LoggingCallAnalyzer (원본: LLM)"]
+    end
+
+    subgraph BATCH["결산 배치"]
+        SCH["@Scheduled 01:00 UTC<br/>+ ShedLock 분산 락"]
+        JOB["dailyCallReportJob<br/>삭제 Step → 집계 Step(청크)"]
+    end
+
+    DB[("PostgreSQL<br/>(테스트: H2)")]
+
+    CLIENT --> CC & RC
+    CC --> CS
+    RC --> RS
+    CS --> CALL & PS & CA
+    CALL --> JPA
+    CS & RS --> JPA
+    JPA --> DB
+    MB --> DB
+    SCH --> JOB
+    JOB --> MB
+    JOB --> DB
+```
+
+### 패키지 구조
+
+```
+src/main/java/com/damso/calls
+├── call/        Call(전이 도메인 메서드) · CallState · CallService · CallController
+│                CallRepository(30초 게이트 쿼리) · CallHistoryMapper(MyBatis) · dto/
+├── user/        User · UserRepository(identity upsert)
+├── room/        Room(자연키) · RoomRepository(createIfMissing — 조회 선행)
+├── device/      Device(토큰 invalidate + 감사 시각) · DeviceRepository
+├── push/        PushSender 포트 · LoggingPushSender · PushRequest/PushResult
+├── analysis/    CallAnalyzer 포트 · LoggingCallAnalyzer(@Async)
+├── rtc/         RtcTokenService/Controller — 어드미션 게이트(409/503)
+├── batch/       DailyCallReport(엔티티) · 결산 Job 구성 · 스케줄러(ShedLock) 
+└── common/      예외 4종 · GlobalExceptionHandler · ClockConfig
+
+src/main/resources
+├── application.properties   DB · MyBatis · Batch · sql.init 설정
+└── schema.sql               shedlock 테이블 (Hibernate 관리 밖)
+
+scripts/side-by-side.sh      원본 ↔ 포팅 동작 동등성 대조 (6절)
+db/seed.sql                  수동 확인용 시드 (멱등 재실행)
+http/calls.http              IntelliJ HTTP Client 수동 호출 요청
+```
+
+테스트는 동일 패키지 구조를 따르며, 계층별로 검증 수단을 나눈다: 전이 매트릭스는 순수 단위, 게이트 쿼리는 `@DataJpaTest`(H2), 와이어 계약은 `@WebMvcTest`, 결산 잡은 `@SpringBatchTest`, dedup 수렴은 통합 테스트.
+
 ## 2. NestJS ↔ Spring 개념 대응표
 
 | NestJS 개념 | Spring 개념 | 비고 |
