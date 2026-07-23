@@ -41,7 +41,7 @@ class CallControllerTest {
                         .content("""
                                 {"callerIdentity":"caller-1","callerName":"발신자","calleeIdentity":"callee-1","roomName":"room-1"}
                                 """))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.callId").value("call-id-1"))
                 .andExpect(jsonPath("$.state").value("ringing"))
                 .andExpect(jsonPath("$.deduped").value(false))
@@ -68,7 +68,7 @@ class CallControllerTest {
 
         mockMvc.perform(post("/v1/calls/answer").contentType(APPLICATION_JSON)
                         .content("{\"callId\":\"" + id + "\"}"))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").value(id.toString()))
                 .andExpect(jsonPath("$.room_name").value("room-1"))
                 .andExpect(jsonPath("$.state").value("answered"))
@@ -109,7 +109,7 @@ class CallControllerTest {
 
         mockMvc.perform(post("/v1/calls/end").contentType(APPLICATION_JSON)
                         .content("{\"callId\":\"" + id + "\"}"))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.state").value("ended"))
                 .andExpect(jsonPath("$.caller_identity").value("caller-1"))
                 .andExpect(jsonPath("$.callee_identity").value("callee-1"))

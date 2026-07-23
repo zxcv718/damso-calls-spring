@@ -147,7 +147,12 @@ def main():
         else:
             print("")
             return
-    print("" if cur is None else cur)
+    if cur is None:
+        print("")
+    elif isinstance(cur, bool):
+        print("true" if cur else "false")  # JSON 표기 유지 — Python의 True/False로 새면 비교가 전부 깨진다
+    else:
+        print(cur)
 
 main()
 PY
@@ -223,7 +228,7 @@ echo
 RUN_ID="$(date +%s)-$$-${RANDOM}"
 CALLER_IDENTITY="sxs-caller-${RUN_ID}"
 CALLEE_IDENTITY="sxs-callee-${RUN_ID}"
-ROOM_NAME="sxs-room-${RUN_ID}"
+ROOM_NAME="room-sxs-${RUN_ID}" # 원본은 room-/call- 접두사로 isScheduledCall을 파생 — 요청 room을 존중하게 함
 
 declare -a STEP_NAMES=()
 declare -a STEP_VERDICTS=()
@@ -375,7 +380,8 @@ echo
 
 # [5] rtc token — 통화 중(answered)이므로 양쪽 409 CALL_ALREADY_ACTIVE 기대
 print_step_header "5. rtc/token (통화 중 — 1인 1통화 게이트)"
-RTC_BODY=$(printf '{"identity":"%s","roomName":"%s"}' "$CALLEE_IDENTITY" "$ROOM_NAME")
+# voipToken을 실어 원본이 iOS 경로(isIosUser)로 어드미션 게이트를 태우게 한다 — 포트는 미지 필드 무시
+RTC_BODY=$(printf '{"identity":"%s","roomName":"%s","voipToken":"sxs-voip-%s"}' "$CALLEE_IDENTITY" "$ROOM_NAME" "$RUN_ID")
 compare_call "/v1/rtc/token" "$RTC_BODY" "$RTC_BODY" "" "" "message"
 ORIG_CODE_5="$(extract_field "$ORIG_BODY" "error.code")"
 PORT_CODE_5="$(extract_field "$PORT_BODY" "error.code")"
@@ -414,9 +420,18 @@ echo
 print_step_header "7. rtc/token 재호출 (종료 후 — 정상 발급)"
 compare_call "/v1/rtc/token" "$RTC_BODY" "$RTC_BODY" "token" "" ""
 
-if [[ "$CMP_STATUS_MATCH" -eq 1 && "$CMP_BODY_MATCH" -eq 1 && "$ORIG_STATUS" == "200" ]]; then
+ORIG_ROOM_7="$(extract_field "$ORIG_BODY" "roomName")"
+PORT_ROOM_7="$(extract_field "$PORT_BODY" "roomName")"
+ORIG_TOKEN_7="$(extract_field "$ORIG_BODY" "token")"
+PORT_TOKEN_7="$(extract_field "$PORT_BODY" "token")"
+
+if [[ "$CMP_STATUS_MATCH" -eq 1 && "$CMP_BODY_MATCH" -eq 1 ]]; then
   record "7. rtc/token(종료 후)" "PASS" ""
-  echo "  ${C_GREEN}PASS${C_RESET} 양쪽 200, 토큰 발급 (토큰 값 자체는 <ID>로 정규화 후 비교 — 실제 값 포맷은 다를 수 있음, 원본은 LiveKit JWT, 포트는 검사 로직만 포팅되어 형식이 다름)"
+  echo "  ${C_GREEN}PASS${C_RESET} 양쪽 발급 성공, 정규화 후 바디 일치"
+elif [[ "$CMP_STATUS_MATCH" -eq 1 && "$ORIG_ROOM_7" == "$PORT_ROOM_7" && -n "$ORIG_TOKEN_7" && -n "$PORT_TOKEN_7" ]]; then
+  # 원본은 LiveKit 필드(expiresAt·livekitUrl·role 등)를 포함 — LiveKit은 포팅 범위에서 절단된 면(README §1)
+  record "7. rtc/token(종료 후)" "EXPECTED-DIFF" "양쪽 발급 성공 — 필드 집합 차이는 LiveKit 절단면"
+  echo "  ${C_YELLOW}EXPECTED-DIFF${C_RESET} 양쪽 토큰 발급·roomName 일치. 원본만 LiveKit 필드 포함 (범위 절단면, README §1)"
 else
   record "7. rtc/token(종료 후)" "FAIL" "종료 후 재발급 실패"
   echo "  ${C_RED}FAIL${C_RESET}"

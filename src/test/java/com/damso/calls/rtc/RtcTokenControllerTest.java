@@ -36,7 +36,7 @@ class RtcTokenControllerTest {
                         .content("""
                                 {"identity":"callee-1","roomName":"room-1"}
                                 """))
-                .andExpect(status().isOk())
+                .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.token").value("fake-token-callee-1"))
                 .andExpect(jsonPath("$.roomName").value("room-1"));
     }

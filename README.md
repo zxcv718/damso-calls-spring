@@ -174,7 +174,7 @@ curl -X POST http://localhost:8080/v1/rtc/token \
   -d '{"identity": "+821012340001", "roomName": "room-demo"}'
 ```
 
-응답 형식은 원본을 그대로 따른다: invite는 camelCase(`callId`, `deduped`, `push` 통계), answer/end는 snake_case(`room_name`, `answered_at` 등) — 원본 자체가 두 표기를 혼용하며, 동작 동등성 대조를 위해 혼용까지 재현했다.
+응답 형식은 원본을 그대로 따른다: invite는 camelCase(`callId`, `deduped`, `push` 통계), answer/end는 snake_case(`room_name`, `answered_at` 등) — 원본 자체가 두 표기를 혼용하며, 동작 동등성 대조를 위해 혼용까지 재현했다. POST 성공 상태코드도 원본(NestJS `@Post` 기본값)대로 **201**이다 — 교차 대조에서 실측으로 발견해 맞춘 부분.
 
 **동작 동등성 대조 (side-by-side)**
 
@@ -184,6 +184,20 @@ curl -X POST http://localhost:8080/v1/rtc/token \
 # 원본 ops-api를 별도 포트로 기동한 뒤 (원본 API의 기본 포트는 8080이라 포팅과 충돌 — PORT 환경변수로 변경)
 ORIGINAL_BASE_URL=http://localhost:3001 ./scripts/side-by-side.sh
 ```
+
+**대조 결과** (2026-07-23 실측 — 원본 커밋 `548bd42` 로컬 기동, 전 단계 PASS 또는 문서화된 EXPECTED-DIFF)
+
+| 단계 | 판정 | 비고 |
+|---|---|---|
+| invite (신규) | PASS | callId 발급·deduped=false·응답 바디 일치 |
+| invite 재발신 (30초 창) | PASS | 양쪽 모두 같은 callId로 수렴, deduped=true |
+| answer | PASS | snake_case 응답·answered_at 일치 |
+| answer 재호출 | EXPECTED-DIFF | 포트 409(전이 가드) / 원본 201(무가드) — 4절 개선 ① |
+| rtc/token (통화 중) | PASS | 양쪽 409 `CALL_ALREADY_ACTIVE` |
+| end | PASS | ended_at 일치 |
+| rtc/token (종료 후) | EXPECTED-DIFF | 양쪽 발급 성공 — 원본만 LiveKit 필드 포함 (1절 절단면) |
+
+대조 과정에서 실측으로 발견해 반영한 계약 사실: ① POST 성공은 201(Nest `@Post` 기본값) ② 원본의 어드미션 게이트는 요청에 디바이스 토큰이 있는 iOS 경로에만 적용 ③ 원본의 `isScheduledCall`은 별도 필드가 아니라 roomName 접두사(`room-`/`call-`)로 파생 — 포팅은 명시 필드로 받으므로, 접두사 없는 room에 `isScheduledCall=true`를 보내는 클라이언트는 두 시스템에서 다르게 동작한다 (알려진 계약 편차).
 
 ## 7. 확장 로드맵
 
